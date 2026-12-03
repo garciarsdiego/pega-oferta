@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import type { DatabaseSync } from "node:sqlite";
+import { cookies, headers } from "next/headers";
 import { gerarId, getDb, salvarConfigOperacao } from "./db";
 
 export interface Usuario {
@@ -13,17 +14,33 @@ export interface Usuario {
 export const COOKIE_NOME = "po_sessao";
 let authInit = false;
 
-function getSecret(): string {
-  const db = getDb();
+const CHAVE_SEGREDO = "auth_secret";
+
+function lerSegredoAuth(db: DatabaseSync): string | null {
   const row = db
-    .prepare("SELECT valor FROM configuracoes WHERE chave = 'auth_secret'")
-    .get() as { valor: string } | undefined;
-  if (row?.valor) return row.valor;
-  const novo = crypto.randomBytes(32).toString("hex");
+    .prepare("SELECT valor FROM configuracoes WHERE chave = ?")
+    .get(CHAVE_SEGREDO) as { valor: string } | undefined;
+  return row?.valor || null;
+}
+
+/**
+ * Grava o segredo so se ainda nao existe e devolve o que ficou no banco.
+ * Quem chega primeiro vence: o segundo processo (painel e coletor sobem juntos no
+ * primeiro boot) NAO pode sobrescrever o segredo do primeiro, senao o cookie
+ * assinado por um deixa de valer no outro e todo mundo cai no login.
+ */
+export function gravarSegredoSeAusente(db: DatabaseSync, novo: string): string {
   db.prepare(
-    "INSERT INTO configuracoes (chave, valor) VALUES ('auth_secret', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
-  ).run(novo);
-  return novo;
+    "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO NOTHING"
+  ).run(CHAVE_SEGREDO, novo);
+  return lerSegredoAuth(db) ?? novo;
+}
+
+export function getSecret(): string {
+  const db = getDb();
+  const existente = lerSegredoAuth(db);
+  if (existente) return existente;
+  return gravarSegredoSeAusente(db, crypto.randomBytes(32).toString("hex"));
 }
 
 export function getDbAuth() {
@@ -220,14 +237,46 @@ export function resetarContaLocal() {
   db.prepare("DELETE FROM usuarios").run();
 }
 
-export async function definirSessaoCookie(userId: string) {
-  const jar = await cookies();
-  jar.set(COOKIE_NOME, assinarSessao(userId), {
+/**
+ * A requisicao chegou por HTTPS? Atras de proxy (Caddy/Nginx/Traefik) quem sabe e o
+ * cabecalho; na instalacao direta, a URL publica configurada.
+ */
+export function conexaoSegura(cabecalhos: Pick<Headers, "get">): boolean {
+  const proto = (cabecalhos.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
+  if (proto) return proto === "https";
+  if ((cabecalhos.get("x-forwarded-ssl") || "").trim().toLowerCase() === "on") return true;
+  for (const chave of ["NEXT_PUBLIC_APP_URL", "APP_URL"]) {
+    const url = (process.env[chave] || "").trim();
+    if (url) return url.toLowerCase().startsWith("https://");
+  }
+  return false;
+}
+
+interface OpcoesCookieSessao {
+  httpOnly: true;
+  sameSite: "lax";
+  secure: boolean;
+  path: "/";
+  maxAge: number;
+}
+
+/**
+ * Cookie de sessao. `secure` so entra quando o painel e servido por HTTPS: em
+ * http://localhost o navegador descarta cookie Secure e o login nao funcionaria.
+ */
+export function opcoesCookieSessao(secure: boolean): OpcoesCookieSessao {
+  return {
     httpOnly: true,
     sameSite: "lax",
+    secure,
     path: "/",
     maxAge: 60 * 60 * 24 * 30,
-  });
+  };
+}
+
+export async function definirSessaoCookie(userId: string) {
+  const jar = await cookies();
+  jar.set(COOKIE_NOME, assinarSessao(userId), opcoesCookieSessao(conexaoSegura(await headers())));
 }
 
 export async function limparSessaoCookie() {
