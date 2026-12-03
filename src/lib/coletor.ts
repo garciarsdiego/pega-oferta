@@ -21,6 +21,7 @@ import { extrairMetadadosUrl, registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
 import { finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
+import { fetchSeguro } from "./rede-segura";
 
 export interface ResultadoColeta {
   fonte_id: string;
@@ -218,7 +219,7 @@ async function destinoDaOfertaPromobit(offerId: number): Promise<string | null |
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(`https://www.promobit.com.br/Redirect/to/${offerId}/`, {
+      const res = await fetchSeguro(`https://www.promobit.com.br/Redirect/to/${offerId}/`, {
         signal: controller.signal,
         headers: { "User-Agent": UA_NAVEGADOR, "Accept-Language": "pt-BR,pt;q=0.9" },
       });
@@ -289,7 +290,7 @@ async function coletarPromobit(fonte: Fonte, marca: Marca): Promise<ResultadoCol
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(fonte.url || "https://www.promobit.com.br/", {
+    const response = await fetchSeguro(fonte.url || "https://www.promobit.com.br/", {
       signal: controller.signal,
       headers: {
         "User-Agent":
@@ -493,7 +494,7 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
     return res;
   }
   try {
-    const response = await fetch(fonte.url, {
+    const response = await fetchSeguro(fonte.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -569,7 +570,7 @@ async function coletarPechinchou(fonte: Fonte, marca: Marca): Promise<ResultadoC
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(fonte.url || "https://www.pechinchou.com.br/", {
+    const response = await fetchSeguro(fonte.url || "https://www.pechinchou.com.br/", {
       signal: controller.signal,
       headers: {
         "User-Agent":
@@ -742,7 +743,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
-    const response = await fetch(fonte.url, {
+    const response = await fetchSeguro(fonte.url, {
       signal: controller.signal,
       headers: {
         "User-Agent": "pega-oferta/1.0 (+https://github.com/pega-oferta)",

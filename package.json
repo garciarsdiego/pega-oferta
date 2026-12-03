@@ -15,7 +15,8 @@
     "tudo": "node scripts/tudo.mjs",
     "producao": "next build && node scripts/tudo.mjs --producao",
     "resetar-conta": "node --experimental-sqlite scripts/resetar-conta.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.2.5",
@@ -33,6 +34,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "tailwindcss": "^4.1.8",
+    "tsx": "^4.23.15",
     "typescript": "^5.8.3"
   }
 }
