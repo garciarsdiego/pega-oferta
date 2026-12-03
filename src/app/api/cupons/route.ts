@@ -46,6 +46,10 @@ export async function PATCH(req: Request) {
       body.status,
       body.id
     );
+    // Reativar zera a contagem (como antes); os relatos antigos nao podem expirar de novo.
+    if (body.status === "ativo") {
+      db.prepare("DELETE FROM cupom_reportes WHERE cupom_id = ?").run(body.id);
+    }
   }
   const cupom = db.prepare("SELECT * FROM cupons WHERE id = ?").get(body.id);
   return NextResponse.json({ cupom });

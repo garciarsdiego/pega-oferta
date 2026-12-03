@@ -1,48 +1,69 @@
 import { NextResponse } from "next/server";
 import { getDbV3, type Cupom } from "@/lib/db-v3";
+import { identidadeDoRelato } from "@/lib/visitante";
 
-// Rota publica (vitrine): cada visitante conta uma vez por cupom por dia, senao 3 cliques da
-// mesma pessoa expiravam qualquer cupom.
-const jaReportou = new Map<string, number>();
-const UM_DIA = 24 * 3600 * 1000;
+export const dynamic = "force-dynamic";
 
-function quemReporta(req: Request): string {
-  const ip =
-    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
-    req.headers.get("x-real-ip") ||
-    "";
-  const ua = req.headers.get("user-agent") || "";
-  return `${ip}|${ua.slice(0, 120)}`;
-}
+// Vitrine publica: cada visitante conta uma vez por cupom por dia; 3 visitantes diferentes
+// marcam o cupom como expirado. A contagem mora no banco (cupom_reportes), nao num Map em
+// memoria que zera no restart e nao e compartilhado entre instancias.
+const DIAS_RETENCAO = 180;
 
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const chave = `${id}::${quemReporta(req)}`;
-  const agora = Date.now();
-  if (jaReportou.size > 20000) {
-    for (const [k, t] of jaReportou) if (agora - t > UM_DIA) jaReportou.delete(k);
-    if (jaReportou.size > 20000) jaReportou.clear();
-  }
-  if (agora - (jaReportou.get(chave) || 0) < UM_DIA) {
-    return NextResponse.json({ ok: true, ja_reportado: true });
-  }
-  jaReportou.set(chave, agora);
   const db = getDbV3();
+
   const cupom = db.prepare("SELECT * FROM cupons WHERE id = ?").get(id) as Cupom | undefined;
   if (!cupom) return NextResponse.json({ erro: "Cupom nao encontrado." }, { status: 404 });
 
-  const novosReportes = (cupom.reportes_expirado || 0) + 1;
-  const novoStatus = novosReportes >= 3 ? "expirado" : novosReportes >= 2 ? "acabando" : cupom.status;
+  const identidade = identidadeDoRelato(req.headers);
+  const agora = new Date();
+  const dia = agora.toISOString().slice(0, 10);
+
+  // ON CONFLICT DO NOTHING + PRIMARY KEY: quem relata duas vezes no mesmo dia nao soma dois.
+  const inseriu = db
+    .prepare(
+      `INSERT INTO cupom_reportes (cupom_id, identidade, dia, criado_em)
+       VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`
+    )
+    .run(id, identidade.chave, dia, agora.toISOString()).changes;
+
+  const responder = (corpo: unknown) => {
+    const res = NextResponse.json(corpo);
+    if (identidade.cookie) res.headers.append("set-cookie", identidade.cookie);
+    return res;
+  };
+
+  if (!inseriu) return responder({ ok: true, ja_reportado: true });
+
+  // Relatos antigos nao influenciam mais nenhum cupom; limpa de passagem.
+  const limite = new Date(agora.getTime() - DIAS_RETENCAO * 86_400_000).toISOString();
+  db.prepare("DELETE FROM cupom_reportes WHERE criado_em < ?").run(limite);
+
+  // DISTINCT: o mesmo visitante voltando em outro dia nao vale como um segundo relato.
+  const total = (
+    db
+      .prepare("SELECT COUNT(DISTINCT identidade) as n FROM cupom_reportes WHERE cupom_id = ?")
+      .get(id) as { n: number }
+  ).n;
+
+  // Nunca "des-expira": expirado a mao ou por relatos continua expirado.
+  const status =
+    total >= 3 || cupom.status === "expirado"
+      ? "expirado"
+      : total >= 2
+        ? "acabando"
+        : cupom.status;
 
   db.prepare("UPDATE cupons SET reportes_expirado = ?, status = ? WHERE id = ?").run(
-    novosReportes,
-    novoStatus,
+    total,
+    status,
     id
   );
 
   const atualizado = db.prepare("SELECT * FROM cupons WHERE id = ?").get(id);
-  return NextResponse.json({ cupom: atualizado });
+  return responder({ cupom: atualizado });
 }

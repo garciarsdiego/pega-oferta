@@ -91,6 +91,18 @@ export function getDbV3() {
       criado_em TEXT NOT NULL
     );
 
+    -- Um relato por visitante (IP atras do proxy, ou cookie assinado) por cupom por dia.
+    -- O PRIMARY KEY faz a deduplicacao no banco: nao depende de Map em memoria, que zera no
+    -- restart e nao e compartilhado entre instancias.
+    CREATE TABLE IF NOT EXISTS cupom_reportes (
+      cupom_id TEXT NOT NULL,
+      identidade TEXT NOT NULL,
+      dia TEXT NOT NULL,
+      criado_em TEXT NOT NULL,
+      PRIMARY KEY (cupom_id, identidade, dia)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cupom_reportes_cupom ON cupom_reportes(cupom_id);
+
     CREATE TABLE IF NOT EXISTS historico_precos (
       id TEXT PRIMARY KEY,
       hash_dedup TEXT NOT NULL,
