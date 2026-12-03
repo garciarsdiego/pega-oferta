@@ -10,6 +10,7 @@ import { formatarMensagemOferta } from "./parser";
 import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
 import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
+import { fetchSeguro } from "./rede-segura";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -112,7 +113,8 @@ function segundosParaProximoEnvio(intervaloSeg: number): number {
   return falta > 0 ? Math.ceil(falta / 1000) : 0;
 }
 
-async function enviarParaConexao(
+/** Envia uma mensagem por uma conexao. Exportada para o teste de SSRF do painel. */
+export async function enviarParaConexao(
   conexao: Conexao,
   mensagem: string,
   imagemUrl: string
@@ -150,7 +152,7 @@ async function enviarParaConexao(
       }
       const base = conexao.endpoint.replace(/\/+$/, "");
       const url = imagemUrl ? `${base}/message/sendMedia/${encodeURIComponent(conexao.instancia)}` : `${base}/message/sendText/${encodeURIComponent(conexao.instancia)}`;
-      const res = await fetch(url, {
+      const res = await fetchSeguro(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -168,7 +170,7 @@ async function enviarParaConexao(
       if (!conexao.endpoint || !conexao.destino) {
         return { ok: false, detalhe: "Configure a URL da Z-API e o destino." };
       }
-      const res = await fetch(conexao.endpoint, {
+      const res = await fetchSeguro(conexao.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -190,6 +192,8 @@ async function enviarParaConexao(
       if (!conexao.destino) {
         return { ok: false, detalhe: "Informe o JID do grupo ou numero destino." };
       }
+      // Servico do WhatsApp roda nesta maquina (127.0.0.1): e o unico fetch que de proposito
+      // NAO passa pelo fetchSeguro, porque o destino local e parte do desenho.
       const res = await fetch(`${base}/enviar`, {
         method: "POST",
         headers: {
@@ -208,7 +212,7 @@ async function enviarParaConexao(
       if (!conexao.endpoint) {
         return { ok: false, detalhe: "URL do webhook nao configurada." };
       }
-      const res = await fetch(conexao.endpoint, {
+      const res = await fetchSeguro(conexao.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

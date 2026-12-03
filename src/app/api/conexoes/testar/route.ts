@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, type Conexao } from "@/lib/db";
+import { EnderecoBloqueado, fetchSeguro } from "@/lib/rede-segura";
 
 export async function POST(req: Request) {
   const db = getDb();
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, detalhe: "Preencha URL, instancia e apikey." });
       }
       const base = cnx.endpoint.replace(/\/+$/, "");
-      const res = await fetch(`${base}/instance/connectionState/${encodeURIComponent(cnx.instancia)}`, {
+      // Endpoint vem do cadastro: passa pelo filtro de SSRF (nada de 127.0.0.1 / rede interna).
+      const res = await fetchSeguro(`${base}/instance/connectionState/${encodeURIComponent(cnx.instancia)}`, {
         headers: { apikey: cnx.token },
       });
       const ok = res.ok;
@@ -55,7 +57,14 @@ export async function POST(req: Request) {
     }
 
     if (cnx.endpoint) {
-      const res = await fetch(cnx.endpoint, { method: "HEAD" }).catch(() => null);
+      let res: Response | null = null;
+      let bloqueadoPorSeguranca = false;
+      try {
+        res = await fetchSeguro(cnx.endpoint, { method: "HEAD" });
+      } catch (err) {
+        // Endereco local/interno (ou que nem resolve): nao foi o servidor de destino que falhou.
+        if (err instanceof EnderecoBloqueado) bloqueadoPorSeguranca = true;
+      }
       const ok = Boolean(res);
       db.prepare("UPDATE conexoes SET ultimo_status = ? WHERE id = ?").run(
         ok ? "conectada" : "erro",
@@ -63,7 +72,11 @@ export async function POST(req: Request) {
       );
       return NextResponse.json({
         ok,
-        detalhe: ok ? "Endpoint acessivel." : "Nao foi possivel alcancar a URL.",
+        detalhe: ok
+          ? "Endpoint acessivel."
+          : bloqueadoPorSeguranca
+            ? "URL bloqueada: aponta para endereco local, de rede interna ou nao resolve."
+            : "Nao foi possivel alcancar a URL.",
       });
     }
 
