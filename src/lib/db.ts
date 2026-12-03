@@ -119,7 +119,9 @@ let dbInstance: DatabaseSync | null = null;
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
 
-  const dadosDir = path.join(process.cwd(), "dados");
+  // Mesma pasta que o segredo interno e o servico do WhatsApp usam (PEGA_DADOS_DIR),
+  // para o banco nao nascer em outro lugar quando o cwd muda (systemd, pm2, docker).
+  const dadosDir = process.env.PEGA_DADOS_DIR?.trim() || path.join(process.cwd(), "dados");
   if (!fs.existsSync(dadosDir)) {
     fs.mkdirSync(dadosDir, { recursive: true });
   }
